@@ -437,7 +437,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         accessItem.isHidden = trusted
     }
 
+    /// While the menu is open, the slider's value follows the drag but its knob (a subview placed
+    /// by layout) isn't re-laid out or redrawn, so it looks stuck. Do it by hand on every change.
+    private func redrawKnob(_ slider: NSSlider) {
+        slider.needsLayout = true
+        slider.layoutSubtreeIfNeeded()
+        slider.display()
+        CATransaction.flush()
+    }
+
     @objc private func keyVolumeChanged(_ sender: NSSlider) {
+        redrawKnob(sender)
         sound.keyVolume = sender.floatValue
         defaults.set(sound.keyVolume, forKey: "volume")
         // Preview the new level once the knob is released, not on every drag step.
@@ -445,6 +455,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func mouseVolumeChanged(_ sender: NSSlider) {
+        redrawKnob(sender)
         sound.mouseVolume = sender.floatValue
         defaults.set(sound.mouseVolume, forKey: "mouseVolume")
         if NSApp.currentEvent?.type == .leftMouseUp { sound.play(.left) }
