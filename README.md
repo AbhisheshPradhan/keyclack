@@ -1,13 +1,14 @@
 # KeyClack
 
-Makes your Mac keyboard sound like a mechanical keyboard. A small menu bar app: pick a switch, set the volume, type.
+Makes your Mac keyboard (and mouse) sound like real ones. A small menu bar app: pick a switch, set the volume, type.
 
 ## Features
 
 - **12 mechanical switches** — Alpaca, Blue Alps, Box Navy, Cherry MX Black / Blue / Brown, Gateron Black Ink / Red Ink, Holy Panda, NK Cream, Topre, Turquoise Tealios
+- **Mouse clicks** — separate sounds for left, right and other buttons
 - Separate sounds for press and release, plus Space, Enter and Backspace where the switch has them
 - Slight random pitch and volume on every click, so repeated keys don't sound robotic
-- Volume slider with a mute button; **⌃⌥⌘M** mutes from any app
+- Separate volume slider and mute button for keyboard and mouse; **⌃⌥⌘M** mutes both from any app
 - Launch at login
 - Follows your audio output when you switch to headphones or speakers
 - Menu bar only — no Dock icon, no windows
@@ -46,8 +47,8 @@ tccutil reset Accessibility com.local.keyclack
 
 Click the keyboard icon in the menu bar:
 
-- **Speaker / slider** — mute and volume
-- **Switch** — pick a switch; it plays a preview click
+- **Keyboard** — speaker (mute), volume slider, and the switch picker (plays a preview click)
+- **Mouse** — speaker (mute) and volume slider
 - **Launch at Login** — start KeyClack when you log in
 
 From the terminal:
@@ -61,6 +62,7 @@ osascript -e 'quit app "KeyClack"'   # quit
 
 - **Bluetooth headphones add ~150–250 ms of delay.** That's Bluetooth itself, not the app; wired headphones and the Mac's speakers have no noticeable delay.
 - **Cherry MX Blue has no release sound** on purpose: its release recording was mostly hiss and caused static.
+- **The mouse has press sounds only** — its recording doesn't include a release.
 
 ## Project layout
 
@@ -69,10 +71,11 @@ main.swift   the whole app (audio engine, menu, key listening)
 build.sh     compiles, bundles sounds/, signs
 Info.plist   app bundle metadata
 sounds/      one folder per switch: key-down*.mp3, key-up.mp3, space/enter/backspace-down/up.mp3
+             plus sounds/mouse/: left.mp3, right.mp3, other.mp3
 ```
 
 Adding a switch: drop a folder into `sounds/` using those file names, add it to `Switch.all` in `main.swift`, and rebuild.
 
 ## Credits
 
-Switch sounds come from [Typer's Guild](https://typersguild.com/mechanical-key-sounds). They belong to their owners; check their terms before redistributing builds that include them.
+Switch sounds come from [Typer's Guild](https://typersguild.com/mechanical-key-sounds). The mouse sounds are by Angel Lozano. All sounds belong to their owners; check their terms before redistributing builds that include them.

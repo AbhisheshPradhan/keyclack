@@ -23,6 +23,19 @@ enum KeyKind: CaseIterable {
     }
 }
 
+/// Mouse buttons, each with its own sound in `Resources/sounds/mouse/<file>.mp3`.
+enum MouseButton: CaseIterable {
+    case left, right, other
+
+    var file: String {
+        switch self {
+        case .left: return "left"
+        case .right: return "right"
+        case .other: return "other"
+        }
+    }
+}
+
 // MARK: - Switches
 
 /// A switch sound pack, bundled into the app at `Resources/sounds/<id>/`.
@@ -59,18 +72,17 @@ final class SoundEngine {
     private var nextPlayer = 0
     private var downSounds: [KeyKind: [AVAudioPCMBuffer]] = [:]
     private var upSounds: [KeyKind: [AVAudioPCMBuffer]] = [:]
+    private var mouseSounds: [MouseButton: AVAudioPCMBuffer] = [:]
     private var configObserver: NSObjectProtocol?
     private var pendingRebuild: DispatchWorkItem?
 
-    /// Slider position (0…1). Kept here as well as on the mixer, so a rebuilt engine starts at the same level.
-    private var level: Float = 0.6
-    var volume: Float {
-        get { level }
-        set { level = newValue; engine.mainMixerNode.outputVolume = gain }
-    }
+    /// Slider positions (0…1), applied per sound as it's played.
+    var keyVolume: Float = 0.6
+    var mouseVolume: Float = 0.6
+
     /// Loudness is heard logarithmically, so a linear slider sounds full-volume over most of its
     /// range. A cubic curve spreads the audible change evenly (half-way ≈ −18 dB).
-    private var gain: Float { level * level * level }
+    private func gain(_ level: Float) -> Float { level * level * level }
 
     /// The switch currently playing; setting it loads that switch's sounds.
     var switchID = "" {
@@ -79,6 +91,7 @@ final class SoundEngine {
 
     init() {
         buildEngine()
+        loadMouse()
 
         // When the default output changes (headphones, Bluetooth, a monitor), build a fresh
         // engine for the new device. Restarting the old one can stay silent with no error.
@@ -109,7 +122,6 @@ final class SoundEngine {
             pitches.append(v)
         }
         nextPlayer = 0
-        engine.mainMixerNode.outputVolume = gain
         // The device's format changed under us (e.g. Bluetooth switching modes).
         configObserver = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
@@ -154,12 +166,21 @@ final class SoundEngine {
     func play(_ kind: KeyKind, isDown: Bool) {
         let set = isDown ? downSounds : upSounds
         guard let buffer = set[kind]?.randomElement() else { return }
+        play(buffer, volume: keyVolume)
+    }
+
+    func play(_ button: MouseButton) {
+        guard let buffer = mouseSounds[button] else { return }
+        play(buffer, volume: mouseVolume)
+    }
+
+    private func play(_ buffer: AVAudioPCMBuffer, volume: Float) {
         if !engine.isRunning { start() }
         guard engine.isRunning else { return }
         let p = players[nextPlayer]
         // A slightly different pitch and loudness each time, so repeated keys don't sound robotic.
         pitches[nextPlayer].rate = .random(in: 0.97...1.03)
-        p.volume = .random(in: 0.85...1.0)
+        p.volume = .random(in: 0.85...1.0) * gain(volume)
         nextPlayer = (nextPlayer + 1) % players.count
         p.scheduleBuffer(buffer, at: nil, options: .interrupts)
         if !p.isPlaying { startPlayer(p) }
@@ -183,6 +204,20 @@ final class SoundEngine {
         for kind in KeyKind.allCases {
             downSounds[kind] = sounds["\(kind.prefix)-down"] ?? sounds["key-down"] ?? []
             upSounds[kind] = sounds["\(kind.prefix)-up"] ?? sounds["key-up"] ?? []
+        }
+    }
+
+    /// Reads `sounds/mouse/left|right|other.mp3`. A missing button falls back to the left click.
+    private func loadMouse() {
+        guard let folder = Bundle.main.resourceURL?
+            .appendingPathComponent("sounds/mouse", isDirectory: true) else { return }
+        for button in MouseButton.allCases {
+            let url = folder.appendingPathComponent("\(button.file).mp3")
+            if let buf = loadFile(url) { mouseSounds[button] = buf }
+        }
+        normalize(Array(mouseSounds.values))
+        for button in MouseButton.allCases where mouseSounds[button] == nil {
+            mouseSounds[button] = mouseSounds[.left]
         }
     }
 
@@ -236,7 +271,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private var switchItem: NSMenuItem!
     private var switchItems: [NSMenuItem] = []
-    private var muteButton: NSButton!
+    private var keyMuteButton: NSButton!
+    private var mouseMuteButton: NSButton!
     private var loginSwitch: NSSwitch!
     /// Left/right padding of the custom rows, matching where item titles start without a checkmark column.
     private let rowInset: CGFloat = 14
@@ -244,13 +280,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var monitorsInstalled = false
     private var trustTimer: Timer?
 
+    /// Keyboard sounds muted.
     private var muted: Bool {
         get { defaults.bool(forKey: "muted") }
         set { defaults.set(newValue, forKey: "muted") }
     }
 
+    /// Mouse sounds on, unless muted in the menu.
+    private var mouseClicks: Bool {
+        get { defaults.object(forKey: "mouseClicks") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "mouseClicks") }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        sound.volume = defaults.object(forKey: "volume") as? Float ?? 0.6
+        sound.keyVolume = defaults.object(forKey: "volume") as? Float ?? 0.6
+        sound.mouseVolume = defaults.object(forKey: "mouseVolume") as? Float ?? 0.6
         let saved = defaults.string(forKey: "switch")
         sound.switchID = Switch.all.contains { $0.id == saved } ? saved! : Switch.defaultID
         buildMenu()
@@ -263,12 +307,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         let menu = NSMenu()
 
-        menu.addItem(sectionLabel("Volume"))
-        menu.addItem(volumeSliderItem())
-
-        menu.addItem(.separator())
+        menu.addItem(sectionLabel("Keyboard"))
+        let (keyVolumeItem, keyMute) = volumeRow(sound.keyVolume, mute: #selector(toggleMute),
+                                                 change: #selector(keyVolumeChanged(_:)))
+        keyMuteButton = keyMute
+        menu.addItem(keyVolumeItem)
         // Shows the current switch; hovering or clicking it opens the full list.
-        menu.addItem(sectionLabel("Switch"))
         let switchMenu = NSMenu()
         for sw in Switch.all {
             let item = NSMenuItem(title: "\(sw.name) — \(sw.type)", action: #selector(selectSwitch(_:)), keyEquivalent: "")
@@ -282,7 +326,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(switchItem)
 
         menu.addItem(.separator())
-        menu.addItem(loginSwitchItem())
+        menu.addItem(sectionLabel("Mouse"))
+        let (mouseVolumeItem, mouseMute) = volumeRow(sound.mouseVolume, mute: #selector(toggleMouse),
+                                                     change: #selector(mouseVolumeChanged(_:)))
+        mouseMuteButton = mouseMute
+        menu.addItem(mouseVolumeItem)
+
+        menu.addItem(.separator())
+        let (loginItem, loginToggle) = toggleRow("Launch at Login", action: #selector(toggleLogin))
+        loginSwitch = loginToggle
+        menu.addItem(loginItem)
         accessItem = NSMenuItem(title: "Grant Accessibility Access…", action: #selector(openAccessibilitySettings), keyEquivalent: "")
         accessItem.target = self
         menu.addItem(accessItem)
@@ -301,47 +354,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return item
     }
 
-    /// Speaker button (mute) + volume slider on one row, lined up with the menu's titles.
-    /// The row stretches with the menu's width.
-    /// "Launch at Login" with an on/off switch on the right, like the Wi-Fi and Bluetooth menus.
-    private func loginSwitchItem() -> NSMenuItem {
+    /// A title with an on/off switch on the right, like the Wi-Fi and Bluetooth menus.
+    private func toggleRow(_ title: String, action: Selector) -> (NSMenuItem, NSSwitch) {
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 220, height: 28))
         view.autoresizingMask = [.width]
 
-        let label = NSTextField(labelWithString: "Launch at Login")
+        let label = NSTextField(labelWithString: title)
         label.font = .menuFont(ofSize: 0)
         label.sizeToFit()
         label.frame.origin = NSPoint(x: rowInset, y: (28 - label.frame.height) / 2)
         view.addSubview(label)
 
-        loginSwitch = NSSwitch()
-        loginSwitch.controlSize = .small
-        loginSwitch.target = self
-        loginSwitch.action = #selector(toggleLogin)
-        loginSwitch.sizeToFit()
-        loginSwitch.frame.origin = NSPoint(x: 220 - rowInset - loginSwitch.frame.width,
-                                           y: (28 - loginSwitch.frame.height) / 2)
-        loginSwitch.autoresizingMask = [.minXMargin]   // stays pinned to the right edge
-        view.addSubview(loginSwitch)
+        let toggle = NSSwitch()
+        toggle.controlSize = .small
+        toggle.target = self
+        toggle.action = action
+        toggle.sizeToFit()
+        toggle.frame.origin = NSPoint(x: 220 - rowInset - toggle.frame.width,
+                                      y: (28 - toggle.frame.height) / 2)
+        toggle.autoresizingMask = [.minXMargin]   // stays pinned to the right edge
+        view.addSubview(toggle)
 
         let item = NSMenuItem()
         item.view = view
-        return item
+        return (item, toggle)
     }
 
-    private func volumeSliderItem() -> NSMenuItem {
+    /// Speaker button (mute) + volume slider on one row, lined up with the menu's titles.
+    /// The row stretches with the menu's width.
+    private func volumeRow(_ value: Float, mute: Selector, change: Selector) -> (NSMenuItem, NSButton) {
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 220, height: 28))
         view.autoresizingMask = [.width]
 
-        muteButton = NSButton(image: NSImage(), target: self, action: #selector(toggleMute))
+        let muteButton = NSButton(image: NSImage(), target: self, action: mute)
         muteButton.isBordered = false
         muteButton.imagePosition = .imageOnly
-        muteButton.toolTip = "Mute (⌃⌥⌘M)"
+        muteButton.toolTip = "Mute (⌃⌥⌘M mutes everything)"
         muteButton.frame = NSRect(x: rowInset, y: 4, width: 22, height: 20)
         view.addSubview(muteButton)
 
-        let slider = NSSlider(value: Double(sound.volume), minValue: 0, maxValue: 1,
-                              target: self, action: #selector(volumeChanged(_:)))
+        let slider = NSSlider(value: Double(value), minValue: 0, maxValue: 1,
+                              target: self, action: change)
         let sliderX = rowInset + 28
         slider.frame = NSRect(x: sliderX, y: 4, width: 220 - sliderX - rowInset, height: 20)
         slider.autoresizingMask = [.width]
@@ -350,7 +403,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let item = NSMenuItem()
         item.view = view
-        return item
+        return (item, muteButton)
+    }
+
+    private func speakerImage(on: Bool) -> NSImage? {
+        NSImage(systemSymbolName: on ? "speaker.wave.2.fill" : "speaker.slash.fill",
+                accessibilityDescription: on ? "Mute" : "Unmute")
     }
 
     private func refreshMenu() {
@@ -359,9 +417,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "KeyClack")
         image?.isTemplate = true   // follows the menu bar's light/dark colour
         statusItem.button?.image = image
-        statusItem.button?.appearsDisabled = muted   // dimmed while muted
-        muteButton.image = NSImage(systemSymbolName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                                   accessibilityDescription: muted ? "Unmute" : "Mute")
+        statusItem.button?.appearsDisabled = muted && !mouseClicks   // dimmed while fully silent
+        keyMuteButton.image = speakerImage(on: !muted)
+        mouseMuteButton.image = speakerImage(on: mouseClicks)
         switchItem.title = Switch.all.first { $0.id == sound.switchID }?.name ?? ""
         for item in switchItems {
             item.state = item.representedObject as? String == sound.switchID ? .on : .off
@@ -370,11 +428,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         accessItem.isHidden = trusted
     }
 
-    @objc private func volumeChanged(_ sender: NSSlider) {
-        sound.volume = sender.floatValue
-        defaults.set(sound.volume, forKey: "volume")
+    @objc private func keyVolumeChanged(_ sender: NSSlider) {
+        sound.keyVolume = sender.floatValue
+        defaults.set(sound.keyVolume, forKey: "volume")
         // Preview the new level once the knob is released, not on every drag step.
         if NSApp.currentEvent?.type == .leftMouseUp { sound.play(.normal, isDown: true) }
+    }
+
+    @objc private func mouseVolumeChanged(_ sender: NSSlider) {
+        sound.mouseVolume = sender.floatValue
+        defaults.set(sound.mouseVolume, forKey: "mouseVolume")
+        if NSApp.currentEvent?.type == .leftMouseUp { sound.play(.left) }
     }
 
     @objc private func selectSwitch(_ sender: NSMenuItem) {
@@ -389,6 +453,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         muted.toggle()
         refreshMenu()
         if !muted { sound.play(.normal, isDown: true) }   // a click to confirm sound is back
+    }
+
+    @objc private func toggleMouse() {
+        mouseClicks.toggle()
+        refreshMenu()
+        if mouseClicks { sound.play(.left) }   // a click to confirm sound is back
+    }
+
+    /// ⌃⌥⌘M: silence everything, or bring everything back if it's all silent.
+    private func toggleAll() {
+        let silence = !muted || mouseClicks
+        muted = silence
+        mouseClicks = !silence
+        refreshMenu()
+        if !silence { sound.play(.normal, isDown: true) }
     }
 
     @objc private func toggleLogin() {
@@ -437,6 +516,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.handle(e)
             return self?.isMuteShortcut(e) == true ? nil : e
         }
+        // Clicks in other apps (clicks inside KeyClack's own menu stay silent)
+        NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) {
+            [weak self] e in
+            guard let self, self.mouseClicks else { return }
+            switch e.type {
+            case .leftMouseDown: self.sound.play(.left)
+            case .rightMouseDown: self.sound.play(.right)
+            default: self.sound.play(.other)
+            }
+        }
     }
 
     /// ⌃⌥⌘M
@@ -447,7 +536,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func handle(_ e: NSEvent) {
         if isMuteShortcut(e) {
-            if !e.isARepeat { toggleMute() }
+            if !e.isARepeat { toggleAll() }
             return
         }
         guard !muted else { return }
