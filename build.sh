@@ -32,4 +32,6 @@ else
 fi
 
 echo "Built $APP"
-echo "Move it to /Applications, then open it:  mv $APP /Applications/ && open /Applications/$APP"
+# Absolute path so the command works from any directory; waits for the old copy to quit before opening.
+echo "Install (replaces any running copy):"
+echo "  pkill -x KeyClack; while pgrep -x KeyClack >/dev/null; do sleep 0.1; done; rm -rf /Applications/$APP && mv \"$PWD/$APP\" /Applications/ && open /Applications/$APP"
