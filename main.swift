@@ -272,6 +272,48 @@ final class SoundEngine {
     }
 }
 
+// MARK: - Menu slider
+
+/// NSSlider's own drag handling misbehaves inside a status-bar menu: the knob isn't redrawn while
+/// the menu is open, and it stops following the cursor once the cursor leaves the slider's row.
+/// This tracks the drag itself: the knob follows the cursor's x until the button is released.
+final class MenuSlider: NSSlider {
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled, let window, let cell = cell as? NSSliderCell else {
+            return super.mouseDown(with: event)
+        }
+        // Grabbing the knob keeps it under the cursor where it was grabbed; clicking the track
+        // jumps the knob's centre to the click, like a normal slider.
+        let knob = cell.knobRect(flipped: isFlipped)
+        let start = convert(event.locationInWindow, from: nil)
+        let grabOffset = knob.contains(start) ? start.x - knob.midX : 0
+
+        var current = event
+        while true {
+            let x = convert(current.locationInWindow, from: nil).x - grabOffset
+            setValue(at: x, cell: cell)
+            if current.type == .leftMouseUp { break }
+            guard let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) else { break }
+            current = next
+        }
+    }
+
+    /// Maps an x position (in the slider's coordinates) to a value, then redraws and sends the action.
+    private func setValue(at x: CGFloat, cell: NSSliderCell) {
+        let track = cell.trackRect
+        let knobWidth = cell.knobRect(flipped: isFlipped).width
+        let usable = max(track.width - knobWidth, 1)
+        let fraction = min(max((x - track.minX - knobWidth / 2) / usable, 0), 1)
+        doubleValue = minValue + Double(fraction) * (maxValue - minValue)
+        // The knob is placed by layout; inside an open menu that doesn't happen on its own.
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        display()
+        CATransaction.flush()
+        sendAction(action, to: target)
+    }
+}
+
 // MARK: - App
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -402,7 +444,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         muteButton.frame = NSRect(x: rowInset, y: 4, width: 22, height: 20)
         view.addSubview(muteButton)
 
-        let slider = NSSlider(value: Double(value), minValue: 0, maxValue: 1,
+        let slider = MenuSlider(value: Double(value), minValue: 0, maxValue: 1,
                               target: self, action: change)
         let sliderX = rowInset + 28
         slider.frame = NSRect(x: sliderX, y: 4, width: 220 - sliderX - rowInset, height: 20)
@@ -437,17 +479,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         accessItem.isHidden = trusted
     }
 
-    /// While the menu is open, the slider's value follows the drag but its knob (a subview placed
-    /// by layout) isn't re-laid out or redrawn, so it looks stuck. Do it by hand on every change.
-    private func redrawKnob(_ slider: NSSlider) {
-        slider.needsLayout = true
-        slider.layoutSubtreeIfNeeded()
-        slider.display()
-        CATransaction.flush()
-    }
-
     @objc private func keyVolumeChanged(_ sender: NSSlider) {
-        redrawKnob(sender)
         sound.keyVolume = sender.floatValue
         defaults.set(sound.keyVolume, forKey: "volume")
         // Preview the new level once the knob is released, not on every drag step.
@@ -455,7 +487,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func mouseVolumeChanged(_ sender: NSSlider) {
-        redrawKnob(sender)
         sound.mouseVolume = sender.floatValue
         defaults.set(sound.mouseVolume, forKey: "mouseVolume")
         if NSApp.currentEvent?.type == .leftMouseUp { sound.play(.left) }
