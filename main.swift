@@ -62,12 +62,15 @@ final class SoundEngine {
     private var configObserver: NSObjectProtocol?
     private var pendingRebuild: DispatchWorkItem?
 
-    /// Kept here as well as on the mixer, so a rebuilt engine starts at the same level.
+    /// Slider position (0…1). Kept here as well as on the mixer, so a rebuilt engine starts at the same level.
     private var level: Float = 0.6
     var volume: Float {
         get { level }
-        set { level = newValue; engine.mainMixerNode.outputVolume = newValue }
+        set { level = newValue; engine.mainMixerNode.outputVolume = gain }
     }
+    /// Loudness is heard logarithmically, so a linear slider sounds full-volume over most of its
+    /// range. A cubic curve spreads the audible change evenly (half-way ≈ −18 dB).
+    private var gain: Float { level * level * level }
 
     /// The switch currently playing; setting it loads that switch's sounds.
     var switchID = "" {
@@ -106,7 +109,7 @@ final class SoundEngine {
             pitches.append(v)
         }
         nextPlayer = 0
-        engine.mainMixerNode.outputVolume = level
+        engine.mainMixerNode.outputVolume = gain
         // The device's format changed under us (e.g. Bluetooth switching modes).
         configObserver = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
@@ -176,9 +179,28 @@ final class SoundEngine {
             let key = url.deletingPathExtension().lastPathComponent.split(separator: "-").prefix(2).joined(separator: "-")
             if let buf = loadFile(url) { sounds[key, default: []].append(buf) }
         }
+        normalize(sounds.values.flatMap { $0 })
         for kind in KeyKind.allCases {
             downSounds[kind] = sounds["\(kind.prefix)-down"] ?? sounds["key-down"] ?? []
             upSounds[kind] = sounds["\(kind.prefix)-up"] ?? sounds["key-up"] ?? []
+        }
+    }
+
+    /// The recordings peak well below full scale (−7 to −29 dB), and the mixer can't go above 1.0,
+    /// so scale a switch's buffers together until its loudest sample sits just under clipping.
+    /// One gain for the whole switch keeps space/enter/key-up balanced against key-down.
+    private func normalize(_ buffers: [AVAudioPCMBuffer]) {
+        let target: Float = 0.95
+        var peak: Float = 0
+        for buf in buffers {
+            guard let data = buf.floatChannelData?[0] else { continue }
+            for i in 0..<Int(buf.frameLength) { peak = max(peak, abs(data[i])) }
+        }
+        guard peak > 0, peak < target else { return }
+        let gain = target / peak
+        for buf in buffers {
+            guard let data = buf.floatChannelData?[0] else { continue }
+            for i in 0..<Int(buf.frameLength) { data[i] *= gain }
         }
     }
 
