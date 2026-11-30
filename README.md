@@ -4,7 +4,7 @@ Makes your Mac keyboard (and mouse) sound like real ones. A small menu bar app: 
 
 ## Features
 
-- **12 mechanical switches** — Alpaca, Blue Alps, Box Navy, Cherry MX Black / Blue / Brown, Gateron Black Ink / Red Ink, Holy Panda, NK Cream, Topre, Turquoise Tealios
+- **13 keyboard sounds** — Alpaca, Blue Alps, Box Navy, Cherry MX Black / Blue / Brown, Gateron Black Ink / Red Ink, Holy Panda, NK Cream, Topre, Turquoise Tealios, WOB Rainy 75 PRO
 - **Mouse clicks** — separate sounds for left, right and other buttons
 - Separate sounds for press and release, plus Space, Enter and Backspace where the switch has them
 - Slight random pitch and volume on every click, so repeated keys don't sound robotic
@@ -62,7 +62,7 @@ osascript -e 'quit app "KeyClack"'   # quit
 
 - **Bluetooth headphones add ~150–250 ms of delay.** That's Bluetooth itself, not the app; wired headphones and the Mac's speakers have no noticeable delay.
 - **Cherry MX Blue has no release sound** on purpose: its release recording was mostly hiss and caused static.
-- **The mouse has press sounds only** — its recording doesn't include a release.
+- **WOB Rainy 75 PRO and the mouse have press sounds only** — their recordings don't include a release.
 
 ## Project layout
 
@@ -78,4 +78,4 @@ Adding a switch: drop a folder into `sounds/` using those file names, add it to 
 
 ## Credits
 
-Switch sounds come from [Typer's Guild](https://typersguild.com/mechanical-key-sounds). The mouse sounds are by Angel Lozano. All sounds belong to their owners; check their terms before redistributing builds that include them.
+Switch sounds come from [Typer's Guild](https://typersguild.com/mechanical-key-sounds). WOB Rainy 75 PRO is by Laika/Raika (personal use only); the mouse sounds are by Angel Lozano. All sounds belong to their owners; check their terms before redistributing builds that include them.

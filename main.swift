@@ -57,6 +57,7 @@ struct Switch {
         Switch(id: "cream", name: "NK Cream", type: "Buttery Linear"),
         Switch(id: "topre", name: "Topre", type: "Premium Rubber Dome"),
         Switch(id: "turquoise", name: "Turquoise Tealios", type: "Premium Linear"),
+        Switch(id: "rainy75", name: "WOB Rainy 75 PRO", type: "Kailh Cocoa"),
     ]
 
     static let defaultID = "holypanda"
