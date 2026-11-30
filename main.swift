@@ -70,6 +70,9 @@ final class SoundEngine {
     private let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
     private var players: [AVAudioPlayerNode] = []
     private var pitches: [AVAudioUnitVarispeed] = []   // one per player
+    /// One per player, for its volume. A player's own `volume` only works when it feeds a mixer
+    /// directly, and ours feeds a varispeed, so the level is set on a mixer after it instead.
+    private var levels: [AVAudioMixerNode] = []
     private var nextPlayer = 0
     private var downSounds: [KeyKind: [AVAudioPCMBuffer]] = [:]
     private var upSounds: [KeyKind: [AVAudioPCMBuffer]] = [:]
@@ -112,15 +115,20 @@ final class SoundEngine {
         engine = AVAudioEngine()
         players = []
         pitches = []
+        levels = []
         for _ in 0..<12 {
             let p = AVAudioPlayerNode()
             let v = AVAudioUnitVarispeed()
+            let m = AVAudioMixerNode()
             engine.attach(p)
             engine.attach(v)
+            engine.attach(m)
             connect(p, to: v)
-            connect(v, to: engine.mainMixerNode)
+            connect(v, to: m)
+            connect(m, to: engine.mainMixerNode)
             players.append(p)
             pitches.append(v)
+            levels.append(m)
         }
         nextPlayer = 0
         // The device's format changed under us (e.g. Bluetooth switching modes).
@@ -181,7 +189,7 @@ final class SoundEngine {
         let p = players[nextPlayer]
         // A slightly different pitch and loudness each time, so repeated keys don't sound robotic.
         pitches[nextPlayer].rate = .random(in: 0.97...1.03)
-        p.volume = .random(in: 0.85...1.0) * gain(volume)
+        levels[nextPlayer].outputVolume = .random(in: 0.85...1.0) * gain(volume)
         nextPlayer = (nextPlayer + 1) % players.count
         p.scheduleBuffer(buffer, at: nil, options: .interrupts)
         if !p.isPlaying { startPlayer(p) }
