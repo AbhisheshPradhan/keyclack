@@ -23,7 +23,7 @@ enum KeyKind: CaseIterable {
     }
 }
 
-/// Mouse buttons, each with its own press sound in `Resources/sounds/mouse/<file>-down.wav`.
+/// Mouse buttons, each with its own press sound in `Resources/sounds/mouse/<pack>/<file>-down.wav`.
 enum MouseButton: CaseIterable {
     case left, right, other
 
@@ -62,6 +62,19 @@ struct Switch {
     ]
 
     static let defaultID = "holypanda"
+}
+
+/// A mouse sound pack, bundled into the app at `Resources/sounds/mouse/<id>/`.
+struct MousePack {
+    let id: String
+    let name: String
+
+    static let all: [MousePack] = [
+        MousePack(id: "asmr", name: "ASMR Mouse"),
+        MousePack(id: "hayyoth", name: "Hayyoth's Mouse"),
+    ]
+
+    static let defaultID = "asmr"
 }
 
 // MARK: - Audio
@@ -115,9 +128,13 @@ final class SoundEngine {
         didSet { if switchID != oldValue { loadSwitch(switchID) } }
     }
 
+    /// The mouse pack currently playing; setting it loads that pack's sounds.
+    var mouseID = "" {
+        didSet { if mouseID != oldValue { loadMouse(mouseID) } }
+    }
+
     init() {
         buildEngine()
-        loadMouse()
 
         // When the default output changes (headphones, Bluetooth, a monitor), build a fresh
         // engine for the new device. Restarting the old one can stay silent with no error.
@@ -281,11 +298,12 @@ final class SoundEngine {
         }
     }
 
-    /// Reads `sounds/mouse/<button>-down.wav`, cut so it starts right at the click.
+    /// Reads `sounds/mouse/<id>/<button>-down.wav`, cut so it starts right at the click.
     /// A missing button falls back to the left click.
-    private func loadMouse() {
+    private func loadMouse(_ id: String) {
         guard let folder = Bundle.main.resourceURL?
-            .appendingPathComponent("sounds/mouse", isDirectory: true) else { return }
+            .appendingPathComponent("sounds/mouse/\(id)", isDirectory: true) else { return }
+        mouseSounds = [:]
         for button in MouseButton.allCases {
             if let buf = loadFile(folder.appendingPathComponent("\(button.file)-down.wav")) { mouseSounds[button] = buf }
         }
@@ -414,6 +432,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var switchItem: NSMenuItem!
     private var switchItems: [NSMenuItem] = []
+    private var mousePackItem: NSMenuItem!
+    private var mousePackItems: [NSMenuItem] = []
     private var keyMuteButton: NSButton!
     private var mouseMuteButton: NSButton!
     private var keySlider: MenuSlider!
@@ -454,6 +474,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if sound.mouseVolume == 0 { mouseClicks = false }
         let saved = defaults.string(forKey: "switch")
         sound.switchID = Switch.all.contains { $0.id == saved } ? saved! : Switch.defaultID
+        let savedMouse = defaults.string(forKey: "mousePack")
+        sound.mouseID = MousePack.all.contains { $0.id == savedMouse } ? savedMouse! : MousePack.defaultID
         buildMenu()
         ensureAccessibilityThenListen()
     }
@@ -490,6 +512,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         mouseMuteButton = mouseMute
         mouseSlider = mouseVolumeSlider
         menu.addItem(mouseVolumeItem)
+        let mousePackMenu = NSMenu()
+        for pack in MousePack.all {
+            let item = NSMenuItem(title: pack.name, action: #selector(selectMousePack(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = pack.id
+            mousePackMenu.addItem(item)
+            mousePackItems.append(item)
+        }
+        mousePackItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        mousePackItem.submenu = mousePackMenu
+        menu.addItem(mousePackItem)
 
         menu.addItem(.separator())
         let (loginItem, loginToggle) = toggleRow("Launch at Login", action: #selector(toggleLogin))
@@ -589,6 +622,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for item in switchItems {
             item.state = item.representedObject as? String == sound.switchID ? .on : .off
         }
+        mousePackItem.title = MousePack.all.first { $0.id == sound.mouseID }?.name ?? ""
+        for item in mousePackItems {
+            item.state = item.representedObject as? String == sound.mouseID ? .on : .off
+        }
         loginSwitch.state = SMAppService.mainApp.status == .enabled ? .on : .off
         accessItem.isHidden = trusted
     }
@@ -616,6 +653,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         defaults.set(id, forKey: "switch")
         refreshMenu()
         if !muted { sound.play(.normal, isDown: true) }   // preview the new switch
+    }
+
+    @objc private func selectMousePack(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        sound.mouseID = id
+        defaults.set(id, forKey: "mousePack")
+        refreshMenu()
+        if mouseClicks { sound.play(.left) }   // preview the new pack
     }
 
     /// At level 0 there's nothing to unmute to, so the button does nothing.

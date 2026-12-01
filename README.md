@@ -5,7 +5,7 @@ Makes your Mac keyboard (and mouse) sound like real ones. A small menu bar app: 
 ## Features
 
 - **14 keyboard sounds** — Alpaca, Blue Alps, Box Navy, Cherry MX Black / Blue / Brown, Gateron Black Ink / Red Ink, Hayyoth's Keyboard, Holy Panda, NK Cream, Topre, Turquoise Tealios, WOB Rainy 75 PRO
-- **Mouse clicks** — separate sounds for left, right and other buttons
+- **2 mouse sounds** — ASMR Mouse (separate sounds for left, right and other buttons) and Hayyoth's Mouse
 - Space, Enter and Backspace get their own sounds where the switch has them
 - Each key keeps its own sound, so hammering one key sounds like one key, with a tiny pitch wobble so it isn't robotic
 - Separate volume slider and mute button for keyboard and mouse; muting slides the slider to 0 and unmuting brings back your level
@@ -41,7 +41,7 @@ tccutil reset Accessibility com.local.keyclack
 Click the keyboard icon in the menu bar:
 
 - **Keyboard** — speaker (mute), volume slider, and the switch picker (plays a preview click)
-- **Mouse** — speaker (mute) and volume slider
+- **Mouse** — speaker (mute), volume slider, and the current mouse sound (hover to pick another)
 - **Launch at Login** — start KeyClack when you log in
 
 Mute keeps your volume level and just shows the slider at 0. Dragging the slider to 0 also counts as muted; the speaker does nothing then, so drag the slider back up.
@@ -69,7 +69,7 @@ build.sh     compiles, bundles sounds/, signs
 Info.plist   app bundle metadata
 sounds/      one folder per switch: key-down*.mp3 (variants, spread across keys), key-up.mp3,
              space/enter/backspace-down/up.mp3
-             (mp3 or wav), plus sounds/mouse/: left/right-down/up.wav, other-down.wav
+             (mp3 or wav), plus sounds/mouse/<pack>/: left/right-down/up.wav, other-down.wav
 ```
 
-Adding a switch: drop a folder into `sounds/` using those file names, add it to `Switch.all` in `main.swift`, and rebuild.
+Adding a switch: drop a folder into `sounds/` using those file names, add it to `Switch.all` in `main.swift`, and rebuild. A mouse pack works the same way, in `sounds/mouse/` and `MousePack.all`; buttons without a sound use the left click.
