@@ -65,15 +65,26 @@ struct Switch {
 
 // MARK: - Audio
 
+/// A group of players (so fast sounds overlap instead of cutting off), all feeding one mixer that
+/// holds the group's slider level.
+private final class PlayerPool {
+    /// Volume is set here only when the slider moves, never per sound: a mixer slides to a new
+    /// volume over a few ms, and a click peaks before that, so a per-sound change would come
+    /// too late (the first sounds after a start played near full volume).
+    let bus = AVAudioMixerNode()
+    var players: [AVAudioPlayerNode] = []
+    var pitches: [AVAudioUnitVarispeed] = []   // one per player
+    /// One per player, for a small loudness wobble only. A player's own `volume` only works when it
+    /// feeds a mixer directly, and ours feeds a varispeed, so it's set on a mixer after it instead.
+    var levels: [AVAudioMixerNode] = []
+    var next = 0
+}
+
 final class SoundEngine {
     private var engine = AVAudioEngine()
     private let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
-    private var players: [AVAudioPlayerNode] = []
-    private var pitches: [AVAudioUnitVarispeed] = []   // one per player
-    /// One per player, for its volume. A player's own `volume` only works when it feeds a mixer
-    /// directly, and ours feeds a varispeed, so the level is set on a mixer after it instead.
-    private var levels: [AVAudioMixerNode] = []
-    private var nextPlayer = 0
+    private var keyPool = PlayerPool()
+    private var mousePool = PlayerPool()
     private var downSounds: [KeyKind: [AVAudioPCMBuffer]] = [:]
     private var upSounds: [KeyKind: [AVAudioPCMBuffer]] = [:]
     private var mouseSounds: [MouseButton: AVAudioPCMBuffer] = [:]
@@ -90,9 +101,9 @@ final class SoundEngine {
     /// Called when the engine goes to sleep, so the app can listen for mouse movement to wake it.
     var onSleep: (() -> Void)?
 
-    /// Slider positions (0…1), applied per sound as it's played.
-    var keyVolume: Float = 0.6
-    var mouseVolume: Float = 0.6
+    /// Slider positions (0…1), applied to each pool's mixer.
+    var keyVolume: Float = 0.6 { didSet { keyPool.bus.outputVolume = gain(keyVolume) } }
+    var mouseVolume: Float = 0.6 { didSet { mousePool.bus.outputVolume = gain(mouseVolume) } }
 
     /// Loudness is heard logarithmically, so a linear slider sounds full-volume over most of its
     /// range. A cubic curve spreads the audible change evenly (half-way ≈ −18 dB).
@@ -142,15 +153,26 @@ final class SoundEngine {
         buildEngine()
     }
 
-    /// Creates the engine and a pool of players (so fast typing overlaps instead of cutting off).
+    /// Creates the engine with a pool of players for keys and one for the mouse.
     private func buildEngine() {
         if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
         engine.stop()
         engine = AVAudioEngine()
-        players = []
-        pitches = []
-        levels = []
-        for _ in 0..<12 {
+        keyPool = makePool(players: 12, volume: keyVolume)
+        mousePool = makePool(players: 4, volume: mouseVolume)   // a click is ~0.1 s, so few overlap
+        // The device's format changed under us (e.g. Bluetooth switching modes).
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) { [weak self] _ in self?.scheduleRebuild() }
+        start()
+    }
+
+    private func makePool(players count: Int, volume: Float) -> PlayerPool {
+        let pool = PlayerPool()
+        engine.attach(pool.bus)
+        connect(pool.bus, to: engine.mainMixerNode)
+        pool.bus.outputVolume = gain(volume)
+        for _ in 0..<count {
             let p = AVAudioPlayerNode()
             let v = AVAudioUnitVarispeed()
             let m = AVAudioMixerNode()
@@ -159,17 +181,12 @@ final class SoundEngine {
             engine.attach(m)
             connect(p, to: v)
             connect(v, to: m)
-            connect(m, to: engine.mainMixerNode)
-            players.append(p)
-            pitches.append(v)
-            levels.append(m)
+            connect(m, to: pool.bus)
+            pool.players.append(p)
+            pool.pitches.append(v)
+            pool.levels.append(m)
         }
-        nextPlayer = 0
-        // The device's format changed under us (e.g. Bluetooth switching modes).
-        configObserver = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
-        ) { [weak self] _ in self?.scheduleRebuild() }
-        start()
+        return pool
     }
 
     /// macOS 27 replaced connect() with the throwing connectNode(); keep connect() for older macOS.
@@ -197,7 +214,7 @@ final class SoundEngine {
         if !engine.isRunning {
             do { try engine.start() } catch { NSLog("KeyClack: audio engine failed to start: \(error)") }
         }
-        players.forEach { startPlayer($0) }
+        (keyPool.players + mousePool.players).forEach { startPlayer($0) }
     }
 
     /// macOS 27 replaced play() with the throwing playAudio(); keep play() for older macOS.
@@ -216,24 +233,27 @@ final class SoundEngine {
         guard isDown else { return }   // key-up sounds clash with key-down; files kept, not played
         let set = isDown ? downSounds : upSounds
         guard let variants = set[kind], !variants.isEmpty else { return }
-        play(variants[Int(keyCode) % variants.count], volume: keyVolume)
+        play(variants[Int(keyCode) % variants.count], mouse: false)
     }
 
     func play(_ button: MouseButton) {
         guard let buffer = mouseSounds[button] else { return }
-        play(buffer, volume: mouseVolume)
+        play(buffer, mouse: true)
     }
 
-    private func play(_ buffer: AVAudioPCMBuffer, volume: Float) {
+    private func play(_ buffer: AVAudioPCMBuffer, mouse: Bool) {
         wake()
         if !engine.isRunning { start() }
         guard engine.isRunning else { return }
-        let p = players[nextPlayer]
+        let pool = mouse ? mousePool : keyPool   // after wake(), which can rebuild the pools
+        let i = pool.next
+        pool.next = (i + 1) % pool.players.count
+        let p = pool.players[i]
         // A tiny pitch and loudness wobble, so repeated keys don't sound robotic without
-        // sounding like a different key.
-        pitches[nextPlayer].rate = .random(in: 0.99...1.01)
-        levels[nextPlayer].outputVolume = .random(in: 0.93...1.0) * gain(volume)
-        nextPlayer = (nextPlayer + 1) % players.count
+        // sounding like a different key. The wobble stays near 1, so the mixer's slide to it
+        // is too small to hear.
+        pool.pitches[i].rate = .random(in: 0.99...1.01)
+        pool.levels[i].outputVolume = .random(in: 0.93...1.0)
         p.scheduleBuffer(buffer, at: nil, options: .interrupts)
         if !p.isPlaying { startPlayer(p) }
     }
