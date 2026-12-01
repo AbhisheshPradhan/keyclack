@@ -282,7 +282,30 @@ final class SoundEngine {
 /// the menu is open, and it stops following the cursor once the cursor leaves the slider's row.
 /// This tracks the drag itself: the knob follows the cursor's x until the button is released.
 final class MenuSlider: NSSlider {
+    private var animation: Timer?
+
+    /// Slides the knob to a value set from code (e.g. mute/unmute), redrawing it while the menu is open.
+    func show(_ value: Double) {
+        animation?.invalidate()
+        let from = doubleValue
+        guard abs(from - value) > 0.0001 else { return }
+        let start = CACurrentMediaTime()
+        let duration = 0.35
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
+            guard let self else { return timer.invalidate() }
+            let t = min((CACurrentMediaTime() - start) / duration, 1)
+            let eased = 1 - pow(1 - t, 3)   // ease-out: fast start, gentle stop
+            self.doubleValue = from + (value - from) * eased
+            self.redraw()
+            if t >= 1 { timer.invalidate() }
+        }
+        // .common so it also runs while the menu is open (the run loop is in event-tracking mode then).
+        RunLoop.main.add(timer, forMode: .common)
+        animation = timer
+    }
+
     override func mouseDown(with event: NSEvent) {
+        animation?.invalidate()   // a drag takes over from an unfinished slide
         guard isEnabled, let window, let cell = cell as? NSSliderCell else {
             return super.mouseDown(with: event)
         }
@@ -309,12 +332,16 @@ final class MenuSlider: NSSlider {
         let usable = max(track.width - knobWidth, 1)
         let fraction = min(max((x - track.minX - knobWidth / 2) / usable, 0), 1)
         doubleValue = minValue + Double(fraction) * (maxValue - minValue)
-        // The knob is placed by layout; inside an open menu that doesn't happen on its own.
+        redraw()
+        sendAction(action, to: target)
+    }
+
+    /// The knob is placed by layout; inside an open menu that doesn't happen on its own.
+    private func redraw() {
         needsLayout = true
         layoutSubtreeIfNeeded()
         display()
         CATransaction.flush()
-        sendAction(action, to: target)
     }
 }
 
@@ -328,6 +355,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var switchItems: [NSMenuItem] = []
     private var keyMuteButton: NSButton!
     private var mouseMuteButton: NSButton!
+    private var keySlider: MenuSlider!
+    private var mouseSlider: MenuSlider!
     private var loginSwitch: NSSwitch!
     /// Left/right padding of the custom rows, matching where item titles start without a checkmark column.
     private let rowInset: CGFloat = 14
@@ -356,6 +385,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         sound.keyVolume = savedVolume("volume")
         sound.mouseVolume = savedVolume("mouseVolume")
+        if sound.keyVolume == 0 { muted = true }        // level 0 is always muted
+        if sound.mouseVolume == 0 { mouseClicks = false }
         let saved = defaults.string(forKey: "switch")
         sound.switchID = Switch.all.contains { $0.id == saved } ? saved! : Switch.defaultID
         buildMenu()
@@ -369,9 +400,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu()
 
         menu.addItem(sectionLabel("Keyboard"))
-        let (keyVolumeItem, keyMute) = volumeRow(sound.keyVolume, mute: #selector(toggleMute),
-                                                 change: #selector(keyVolumeChanged(_:)))
+        let (keyVolumeItem, keyMute, keyVolumeSlider) = volumeRow(
+            muted ? 0 : sound.keyVolume, mute: #selector(toggleMute), change: #selector(keyVolumeChanged(_:)))
         keyMuteButton = keyMute
+        keySlider = keyVolumeSlider
         menu.addItem(keyVolumeItem)
         // Shows the current switch; hovering or clicking it opens the full list.
         let switchMenu = NSMenu()
@@ -388,9 +420,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
         menu.addItem(sectionLabel("Mouse"))
-        let (mouseVolumeItem, mouseMute) = volumeRow(sound.mouseVolume, mute: #selector(toggleMouse),
-                                                     change: #selector(mouseVolumeChanged(_:)))
+        let (mouseVolumeItem, mouseMute, mouseVolumeSlider) = volumeRow(
+            mouseClicks ? sound.mouseVolume : 0, mute: #selector(toggleMouse), change: #selector(mouseVolumeChanged(_:)))
         mouseMuteButton = mouseMute
+        mouseSlider = mouseVolumeSlider
         menu.addItem(mouseVolumeItem)
 
         menu.addItem(.separator())
@@ -447,7 +480,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Speaker button (mute) + volume slider on one row, lined up with the menu's titles.
     /// The row stretches with the menu's width.
-    private func volumeRow(_ value: Float, mute: Selector, change: Selector) -> (NSMenuItem, NSButton) {
+    private func volumeRow(_ value: Float, mute: Selector, change: Selector) -> (NSMenuItem, NSButton, MenuSlider) {
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 220, height: 28))
         view.autoresizingMask = [.width]
 
@@ -467,7 +500,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let item = NSMenuItem()
         item.view = view
-        return (item, muteButton)
+        return (item, muteButton, slider)
     }
 
     private func speakerImage(on: Bool) -> NSImage? {
@@ -484,6 +517,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.button?.appearsDisabled = muted && !mouseClicks   // dimmed while fully silent
         keyMuteButton.image = speakerImage(on: !muted)
         mouseMuteButton.image = speakerImage(on: mouseClicks)
+        // Muted shows as zero; unmuted shows the remembered level.
+        keySlider.show(muted ? 0 : Double(sound.keyVolume))
+        mouseSlider.show(mouseClicks ? Double(sound.mouseVolume) : 0)
         switchItem.title = Switch.all.first { $0.id == sound.switchID }?.name ?? ""
         for item in switchItems {
             item.state = item.representedObject as? String == sound.switchID ? .on : .off
@@ -492,9 +528,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         accessItem.isHidden = trusted
     }
 
+    /// Dragging sets the level; level 0 is muted and anything above it is unmuted. The mute button
+    /// is separate: it keeps the level and only shows the slider at zero.
     @objc private func keyVolumeChanged(_ sender: NSSlider) {
         sound.keyVolume = sender.floatValue
         defaults.set(sound.keyVolume, forKey: "volume")
+        if muted != (sound.keyVolume == 0) { muted = sound.keyVolume == 0; refreshMenu() }
         // Preview the new level once the knob is released, not on every drag step.
         if !muted, NSApp.currentEvent?.type == .leftMouseUp { sound.play(.normal, isDown: true) }
     }
@@ -502,6 +541,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func mouseVolumeChanged(_ sender: NSSlider) {
         sound.mouseVolume = sender.floatValue
         defaults.set(sound.mouseVolume, forKey: "mouseVolume")
+        if mouseClicks != (sound.mouseVolume > 0) { mouseClicks = sound.mouseVolume > 0; refreshMenu() }
         if mouseClicks, NSApp.currentEvent?.type == .leftMouseUp { sound.play(.left) }
     }
 
@@ -513,13 +553,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !muted { sound.play(.normal, isDown: true) }   // preview the new switch
     }
 
+    /// At level 0 there's nothing to unmute to, so the button does nothing.
     @objc private func toggleMute() {
+        guard sound.keyVolume > 0 else { return }
         muted.toggle()
         refreshMenu()
         if !muted { sound.play(.normal, isDown: true) }   // a click to confirm sound is back
     }
 
     @objc private func toggleMouse() {
+        guard sound.mouseVolume > 0 else { return }
         mouseClicks.toggle()
         refreshMenu()
         if mouseClicks { sound.play(.left) }   // a click to confirm sound is back
