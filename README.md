@@ -4,7 +4,7 @@ Makes your Mac keyboard (and mouse) sound like real ones. A small menu bar app: 
 
 ## Features
 
-- **13 keyboard sounds** — Alpaca, Blue Alps, Box Navy, Cherry MX Black / Blue / Brown, Gateron Black Ink / Red Ink, Holy Panda, NK Cream, Topre, Turquoise Tealios, WOB Rainy 75 PRO
+- **14 keyboard sounds** — Alpaca, Blue Alps, Box Navy, Cherry MX Black / Blue / Brown, Gateron Black Ink / Red Ink, Hayyoth's Keyboard, Holy Panda, NK Cream, Topre, Turquoise Tealios, WOB Rainy 75 PRO
 - **Mouse clicks** — separate sounds for left, right and other buttons
 - Space, Enter and Backspace get their own sounds where the switch has them
 - Each key keeps its own sound, so hammering one key sounds like one key, with a tiny pitch wobble so it isn't robotic
@@ -59,7 +59,7 @@ osascript -e 'quit app "KeyClack"'   # quit
 - **Bluetooth headphones add ~150–250 ms of delay.** That's Bluetooth itself, not the app; wired headphones and the Mac's speakers have no noticeable delay.
 - **Only key presses make a sound, not releases.** The separate release recordings clashed with the press sounds and caused static. The `*-up.mp3` files are still bundled, just not played.
 - **Cherry MX Blue has no release file** on purpose: it was mostly hiss. WOB Rainy 75 PRO never had one.
-- **The mouse clicks on press only.** Its sounds are WAV, cut to start right at the click, since re-encoding to mp3 adds silence (a delay) at the start. Left and right also have release recordings (`*-up.wav`), kept but not played: they collided with the press on fast clicks.
+- **The mouse clicks on press only.** Its sounds, and Hayyoth's Keyboard, are WAV, cut to start right at the click, since re-encoding to mp3 adds silence (a delay) at the start. Left and right also have release recordings (`*-up.wav`), kept but not played: they collided with the press on fast clicks.
 
 ## Project layout
 
@@ -69,7 +69,7 @@ build.sh     compiles, bundles sounds/, signs
 Info.plist   app bundle metadata
 sounds/      one folder per switch: key-down*.mp3 (variants, spread across keys), key-up.mp3,
              space/enter/backspace-down/up.mp3
-             plus sounds/mouse/: left/right-down/up.wav, other-down.wav
+             (mp3 or wav), plus sounds/mouse/: left/right-down/up.wav, other-down.wav
 ```
 
 Adding a switch: drop a folder into `sounds/` using those file names, add it to `Switch.all` in `main.swift`, and rebuild.

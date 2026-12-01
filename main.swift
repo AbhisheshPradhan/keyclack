@@ -53,6 +53,7 @@ struct Switch {
         Switch(id: "mxbrown", name: "Cherry MX Brown", type: "Light Tactile"),
         Switch(id: "blackink", name: "Gateron Black Ink", type: "Deep Linear"),
         Switch(id: "redink", name: "Gateron Red Ink", type: "Light Linear"),
+        Switch(id: "hayyoth", name: "Hayyoth's Keyboard", type: "Creamy Clicky"),
         Switch(id: "holypanda", name: "Holy Panda", type: "Tactile Premium"),
         Switch(id: "cream", name: "NK Cream", type: "Buttery Linear"),
         Switch(id: "topre", name: "Topre", type: "Premium Rubber Dome"),
@@ -262,12 +263,13 @@ final class SoundEngine {
 
     /// Reads a switch folder: key-down.mp3, key-down-2.mp3 … (random variants), key-up.mp3,
     /// and optional space/enter/backspace-down/up.mp3. Missing special keys use the key sounds.
+    /// WAV works too, for sounds cut from a longer recording (re-encoding to mp3 adds a delay).
     private func loadSwitch(_ id: String) {
         guard let folder = Bundle.main.resourceURL?
             .appendingPathComponent("sounds/\(id)", isDirectory: true) else { return }
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         var sounds: [String: [AVAudioPCMBuffer]] = [:]
-        for url in files where url.pathExtension.lowercased() == "mp3" {
+        for url in files where ["mp3", "wav"].contains(url.pathExtension.lowercased()) {
             // "key-down-2" → "key-down"
             let key = url.deletingPathExtension().lastPathComponent.split(separator: "-").prefix(2).joined(separator: "-")
             if let buf = loadFile(url) { sounds[key, default: []].append(buf) }
