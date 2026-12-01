@@ -589,8 +589,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sound.play(kind(for: e.keyCode), isDown: false)
         case .flagsChanged:
             if e.keyCode == 57 { sound.play(.modifier, isDown: true); return }  // Caps Lock only reports toggles
-            guard let flag = modifierFlag(for: e.keyCode) else { return }
-            sound.play(.modifier, isDown: e.modifierFlags.contains(flag))
+            guard let isDown = modifierIsDown(e) else { return }
+            sound.play(.modifier, isDown: isDown)
         default:
             break
         }
@@ -605,15 +605,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func modifierFlag(for keyCode: UInt16) -> NSEvent.ModifierFlags? {
-        switch keyCode {
-        case 56, 60: return .shift
-        case 59, 62: return .control
-        case 58, 61: return .option
-        case 55, 54: return .command
-        case 63: return .function
+    /// Whether this exact modifier key went down. The generic flag stays set while the other side's
+    /// key (e.g. both Shifts) is still held, so left/right keys check their own device bit.
+    private func modifierIsDown(_ e: NSEvent) -> Bool? {
+        let deviceMask: UInt
+        switch e.keyCode {
+        case 56: deviceMask = 0x02      // left shift
+        case 60: deviceMask = 0x04      // right shift
+        case 59: deviceMask = 0x01      // left control
+        case 62: deviceMask = 0x2000    // right control
+        case 58: deviceMask = 0x20      // left option
+        case 61: deviceMask = 0x40      // right option
+        case 55: deviceMask = 0x08      // left command
+        case 54: deviceMask = 0x10      // right command
+        case 63: return e.modifierFlags.contains(.function)
         default: return nil
         }
+        return e.modifierFlags.rawValue & deviceMask != 0
     }
 }
 
