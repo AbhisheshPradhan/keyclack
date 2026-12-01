@@ -6,9 +6,9 @@ Makes your Mac keyboard (and mouse) sound like real ones. A small menu bar app: 
 
 - **13 keyboard sounds** — Alpaca, Blue Alps, Box Navy, Cherry MX Black / Blue / Brown, Gateron Black Ink / Red Ink, Holy Panda, NK Cream, Topre, Turquoise Tealios, WOB Rainy 75 PRO
 - **Mouse clicks** — separate sounds for left, right and other buttons
-- Separate sounds for press and release, plus Space, Enter and Backspace where the switch has them
-- Slight random pitch and volume on every click, so repeated keys don't sound robotic
-- Separate volume slider and mute button for keyboard and mouse; **⌃⌥⌘M** mutes both from any app
+- Space, Enter and Backspace get their own sounds where the switch has them
+- Each key keeps its own sound, so hammering one key sounds like one key, with a tiny pitch wobble so it isn't robotic
+- Separate volume slider and mute button for keyboard and mouse; muting slides the slider to 0 and unmuting brings back your level
 - Launch at login
 - Follows your audio output when you switch to headphones or speakers
 - Menu bar only — no Dock icon, no windows
@@ -44,6 +44,8 @@ Click the keyboard icon in the menu bar:
 - **Mouse** — speaker (mute) and volume slider
 - **Launch at Login** — start KeyClack when you log in
 
+Mute keeps your volume level and just shows the slider at 0. Dragging the slider to 0 also counts as muted; the speaker does nothing then, so drag the slider back up.
+
 From the terminal:
 
 ```sh
@@ -54,8 +56,8 @@ osascript -e 'quit app "KeyClack"'   # quit
 ## Notes
 
 - **Bluetooth headphones add ~150–250 ms of delay.** That's Bluetooth itself, not the app; wired headphones and the Mac's speakers have no noticeable delay.
-- **Cherry MX Blue has no release sound** on purpose: its release recording was mostly hiss and caused static.
-- **WOB Rainy 75 PRO and the mouse have press sounds only** — their recordings don't include a release.
+- **Only key presses make a sound, not releases.** The separate release recordings clashed with the press sounds and caused static. The `*-up.mp3` files are still bundled, just not played.
+- **Cherry MX Blue has no release file** on purpose: it was mostly hiss. WOB Rainy 75 PRO and the mouse never had one.
 
 ## Project layout
 
@@ -63,12 +65,9 @@ osascript -e 'quit app "KeyClack"'   # quit
 main.swift   the whole app (audio engine, menu, key listening)
 build.sh     compiles, bundles sounds/, signs
 Info.plist   app bundle metadata
-sounds/      one folder per switch: key-down*.mp3, key-up.mp3, space/enter/backspace-down/up.mp3
+sounds/      one folder per switch: key-down*.mp3 (variants, spread across keys), key-up.mp3,
+             space/enter/backspace-down/up.mp3
              plus sounds/mouse/: left.mp3, right.mp3, other.mp3
 ```
 
 Adding a switch: drop a folder into `sounds/` using those file names, add it to `Switch.all` in `main.swift`, and rebuild.
-
-## Credits
-
-Switch sounds come from [Typer's Guild](https://typersguild.com/mechanical-key-sounds). WOB Rainy 75 PRO is by Laika/Raika (personal use only); the mouse sounds are by Angel Lozano. All sounds belong to their owners; check their terms before redistributing builds that include them.
