@@ -138,13 +138,8 @@ final class SoundEngine {
         start()
     }
 
-    /// macOS 27 replaced connect() with the throwing connectNode(); keep connect() for older macOS.
     private func connect(_ a: AVAudioNode, to b: AVAudioNode) {
-        if #available(macOS 27.0, *) {
-            try? engine.connectNode(a, to: b, format: format)
-        } else {
-            engine.connect(a, to: b, format: format)
-        }
+        engine.connect(a, to: b, format: format)
     }
 
     /// Device switches arrive as a burst of events; rebuild once things settle.
@@ -162,14 +157,9 @@ final class SoundEngine {
         players.forEach { startPlayer($0) }
     }
 
-    /// macOS 27 replaced play() with the throwing playAudio(); keep play() for older macOS.
     private func startPlayer(_ p: AVAudioPlayerNode) {
         guard engine.isRunning else { return }   // playing on a stopped engine crashes
-        if #available(macOS 27.0, *) {
-            try? p.playAudio()
-        } else {
-            p.play()
-        }
+        p.play()
     }
 
     func play(_ kind: KeyKind, isDown: Bool) {
@@ -317,7 +307,7 @@ final class MenuSlider: NSSlider {
 
 // MARK: - App
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let sound = SoundEngine()
     private let defaults = UserDefaults.standard
     private var statusItem: NSStatusItem!
@@ -344,9 +334,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         set { defaults.set(newValue, forKey: "mouseClicks") }
     }
 
+    /// A saved slider position, kept within 0…1 so a bad value can't make clicks louder than full.
+    private func savedVolume(_ key: String) -> Float {
+        let value = defaults.object(forKey: key) as? Float ?? 0.6
+        return value.isFinite ? min(max(value, 0), 1) : 0.6
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        sound.keyVolume = defaults.object(forKey: "volume") as? Float ?? 0.6
-        sound.mouseVolume = defaults.object(forKey: "mouseVolume") as? Float ?? 0.6
+        sound.keyVolume = savedVolume("volume")
+        sound.mouseVolume = savedVolume("mouseVolume")
         let saved = defaults.string(forKey: "switch")
         sound.switchID = Switch.all.contains { $0.id == saved } ? saved! : Switch.defaultID
         buildMenu()
@@ -395,9 +391,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem(title: "Quit KeyClack", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
 
         menu.showsStateColumn = false   // no checkmarks here, so titles sit flush left
+        menu.delegate = self
         statusItem.menu = menu
         refreshMenu()
     }
+
+    /// Re-read state that can change outside the app (Login Items, Accessibility) each time the menu opens.
+    func menuWillOpen(_ menu: NSMenu) { refreshMenu() }
 
     /// A greyed-out heading above a group of items.
     private func sectionLabel(_ title: String) -> NSMenuItem {
@@ -484,13 +484,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         sound.keyVolume = sender.floatValue
         defaults.set(sound.keyVolume, forKey: "volume")
         // Preview the new level once the knob is released, not on every drag step.
-        if NSApp.currentEvent?.type == .leftMouseUp { sound.play(.normal, isDown: true) }
+        if !muted, NSApp.currentEvent?.type == .leftMouseUp { sound.play(.normal, isDown: true) }
     }
 
     @objc private func mouseVolumeChanged(_ sender: NSSlider) {
         sound.mouseVolume = sender.floatValue
         defaults.set(sound.mouseVolume, forKey: "mouseVolume")
-        if NSApp.currentEvent?.type == .leftMouseUp { sound.play(.left) }
+        if mouseClicks, NSApp.currentEvent?.type == .leftMouseUp { sound.play(.left) }
     }
 
     @objc private func selectSwitch(_ sender: NSMenuItem) {
@@ -498,7 +498,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         sound.switchID = id
         defaults.set(id, forKey: "switch")
         refreshMenu()
-        sound.play(.normal, isDown: true)   // preview the new switch
+        if !muted { sound.play(.normal, isDown: true) }   // preview the new switch
     }
 
     @objc private func toggleMute() {
@@ -529,7 +529,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 try SMAppService.mainApp.register()
             }
-        } catch { NSSound.beep() }
+        } catch {
+            NSSound.beep()
+            NSLog("KeyClack: launch at login failed: \(error)")
+        }
+        if SMAppService.mainApp.status == .requiresApproval {
+            SMAppService.openSystemSettingsLoginItems()   // the user has to approve it there
+        }
         refreshMenu()
     }
 
@@ -541,17 +547,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: Keyboard listening
 
-    /// Global key monitoring needs Accessibility permission. Prompt once, then poll until granted.
+    /// Global key monitoring needs Accessibility permission. Prompt once, then keep watching it:
+    /// install the monitors when it's granted, and update the menu bar icon if it's granted or revoked later.
     private func ensureAccessibilityThenListen() {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        if AXIsProcessTrustedWithOptions(options) {
-            installMonitors()
-            return
-        }
-        trustTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] timer in
-            guard let self, AXIsProcessTrusted() else { return }
-            timer.invalidate()
-            self.installMonitors()
+        var wasTrusted = AXIsProcessTrustedWithOptions(options)
+        if wasTrusted { installMonitors() }
+        trustTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let trusted = AXIsProcessTrusted()
+            guard trusted != wasTrusted else { return }
+            wasTrusted = trusted
+            if trusted { self.installMonitors() }
             self.refreshMenu()
         }
     }
@@ -599,8 +606,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sound.play(kind(for: e.keyCode), isDown: false)
         case .flagsChanged:
             if e.keyCode == 57 { sound.play(.modifier, isDown: true); return }  // Caps Lock only reports toggles
-            guard let flag = modifierFlag(for: e.keyCode) else { return }
-            sound.play(.modifier, isDown: e.modifierFlags.contains(flag))
+            guard let isDown = modifierIsDown(e) else { return }
+            sound.play(.modifier, isDown: isDown)
         default:
             break
         }
@@ -615,15 +622,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func modifierFlag(for keyCode: UInt16) -> NSEvent.ModifierFlags? {
-        switch keyCode {
-        case 56, 60: return .shift
-        case 59, 62: return .control
-        case 58, 61: return .option
-        case 55, 54: return .command
-        case 63: return .function
+    /// Whether this exact modifier key went down. The generic flag stays set while the other side's
+    /// key (e.g. both Shifts) is still held, so left/right keys check their own device bit.
+    private func modifierIsDown(_ e: NSEvent) -> Bool? {
+        let deviceMask: UInt
+        switch e.keyCode {
+        case 56: deviceMask = 0x02      // left shift
+        case 60: deviceMask = 0x04      // right shift
+        case 59: deviceMask = 0x01      // left control
+        case 62: deviceMask = 0x2000    // right control
+        case 58: deviceMask = 0x20      // left option
+        case 61: deviceMask = 0x40      // right option
+        case 55: deviceMask = 0x08      // left command
+        case 54: deviceMask = 0x10      // right command
+        case 63: return e.modifierFlags.contains(.function)
         default: return nil
         }
+        return e.modifierFlags.rawValue & deviceMask != 0
     }
 }
 
