@@ -172,11 +172,13 @@ final class SoundEngine {
         }
     }
 
-    func play(_ kind: KeyKind, isDown: Bool) {
+    /// Each key always uses the same recorded variant (picked by its key code), like a real
+    /// keyboard where a key sounds the same every press and different keys sound different.
+    func play(_ kind: KeyKind, isDown: Bool, keyCode: UInt16 = 0) {
         guard isDown else { return }   // key-up sounds clash with key-down; files kept, not played
         let set = isDown ? downSounds : upSounds
-        guard let buffer = set[kind]?.randomElement() else { return }
-        play(buffer, volume: keyVolume)
+        guard let variants = set[kind], !variants.isEmpty else { return }
+        play(variants[Int(keyCode) % variants.count], volume: keyVolume)
     }
 
     func play(_ button: MouseButton) {
@@ -188,9 +190,10 @@ final class SoundEngine {
         if !engine.isRunning { start() }
         guard engine.isRunning else { return }
         let p = players[nextPlayer]
-        // A slightly different pitch and loudness each time, so repeated keys don't sound robotic.
-        pitches[nextPlayer].rate = .random(in: 0.97...1.03)
-        levels[nextPlayer].outputVolume = .random(in: 0.85...1.0) * gain(volume)
+        // A tiny pitch and loudness wobble, so repeated keys don't sound robotic without
+        // sounding like a different key.
+        pitches[nextPlayer].rate = .random(in: 0.99...1.01)
+        levels[nextPlayer].outputVolume = .random(in: 0.93...1.0) * gain(volume)
         nextPlayer = (nextPlayer + 1) % players.count
         p.scheduleBuffer(buffer, at: nil, options: .interrupts)
         if !p.isPlaying { startPlayer(p) }
@@ -590,13 +593,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard !muted else { return }
         switch e.type {
         case .keyDown:
-            if !e.isARepeat { sound.play(kind(for: e.keyCode), isDown: true) }  // real keys don't repeat-click
+            if !e.isARepeat { sound.play(kind(for: e.keyCode), isDown: true, keyCode: e.keyCode) }  // real keys don't repeat-click
         case .keyUp:
-            sound.play(kind(for: e.keyCode), isDown: false)
+            sound.play(kind(for: e.keyCode), isDown: false, keyCode: e.keyCode)
         case .flagsChanged:
-            if e.keyCode == 57 { sound.play(.modifier, isDown: true); return }  // Caps Lock only reports toggles
+            if e.keyCode == 57 { sound.play(.modifier, isDown: true, keyCode: e.keyCode); return }  // Caps Lock only reports toggles
             guard let isDown = modifierIsDown(e) else { return }
-            sound.play(.modifier, isDown: isDown)
+            sound.play(.modifier, isDown: isDown, keyCode: e.keyCode)
         default:
             break
         }
