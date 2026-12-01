@@ -32,6 +32,16 @@ else
 fi
 
 echo "Built $APP"
-# Absolute path so the command works from any directory; waits for the old copy to quit before opening.
-echo "Install (replaces any running copy):"
-echo "  pkill -x KeyClack; while pgrep -x KeyClack >/dev/null; do sleep 0.1; done; rm -rf /Applications/$APP && mv \"$PWD/$APP\" /Applications/ && open /Applications/$APP"
+
+if [ "${1:-}" = "--install" ]; then
+  # Quit the running copy and wait for it to exit before replacing it; force it after 5 s.
+  pkill -x KeyClack || true
+  for _ in $(seq 50); do pgrep -x KeyClack >/dev/null || break; sleep 0.1; done
+  if pgrep -x KeyClack >/dev/null; then pkill -9 -x KeyClack; sleep 0.2; fi
+  rm -rf "/Applications/$APP"
+  mv "$APP" /Applications/
+  open "/Applications/$APP"
+  echo "Installed and opened /Applications/$APP"
+else
+  echo "To install (replaces any running copy): ./build.sh --install"
+fi

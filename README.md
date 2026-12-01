@@ -21,17 +21,10 @@ Makes your Mac keyboard (and mouse) sound like real ones. A small menu bar app: 
 ## Build and install
 
 ```sh
-./build.sh
-mv KeyClack.app /Applications/ && open /Applications/KeyClack.app
+./build.sh --install
 ```
 
-Replacing an existing install:
-
-```sh
-osascript -e 'quit app "KeyClack"'
-rm -rf /Applications/KeyClack.app
-mv KeyClack.app /Applications/ && open /Applications/KeyClack.app
-```
+This builds the app, quits any running copy, replaces `/Applications/KeyClack.app` and opens it. Plain `./build.sh` only builds `KeyClack.app` next to the script.
 
 ### Accessibility permission
 
