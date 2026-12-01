@@ -307,7 +307,7 @@ final class MenuSlider: NSSlider {
 
 // MARK: - App
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let sound = SoundEngine()
     private let defaults = UserDefaults.standard
     private var statusItem: NSStatusItem!
@@ -385,9 +385,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem(title: "Quit KeyClack", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
 
         menu.showsStateColumn = false   // no checkmarks here, so titles sit flush left
+        menu.delegate = self
         statusItem.menu = menu
         refreshMenu()
     }
+
+    /// Re-read state that can change outside the app (Login Items, Accessibility) each time the menu opens.
+    func menuWillOpen(_ menu: NSMenu) { refreshMenu() }
 
     /// A greyed-out heading above a group of items.
     private func sectionLabel(_ title: String) -> NSMenuItem {
@@ -519,7 +523,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 try SMAppService.mainApp.register()
             }
-        } catch { NSSound.beep() }
+        } catch {
+            NSSound.beep()
+            NSLog("KeyClack: launch at login failed: \(error)")
+        }
+        if SMAppService.mainApp.status == .requiresApproval {
+            SMAppService.openSystemSettingsLoginItems()   // the user has to approve it there
+        }
         refreshMenu()
     }
 
