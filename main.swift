@@ -80,6 +80,16 @@ final class SoundEngine {
     private var configObserver: NSObjectProtocol?
     private var pendingRebuild: DispatchWorkItem?
 
+    /// A running engine processes silence non-stop (~5–7% CPU), so after a minute without sound
+    /// it's switched off. The next sound, or wake(), builds a fresh one for the current output.
+    private var asleep = false
+    /// System uptime of the last sound or wake. Uptime, not Date(), so a clock change can't
+    /// stop the engine from sleeping.
+    private var lastActive = ProcessInfo.processInfo.systemUptime
+    private let sleepAfter: TimeInterval = 60
+    /// Called when the engine goes to sleep, so the app can listen for mouse movement to wake it.
+    var onSleep: (() -> Void)?
+
     /// Slider positions (0…1), applied per sound as it's played.
     var keyVolume: Float = 0.6
     var mouseVolume: Float = 0.6
@@ -106,6 +116,30 @@ final class SoundEngine {
         AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main) {
             [weak self] _, _ in self?.scheduleRebuild()
         }
+
+        // .common so the check also runs while the menu is open.
+        let idleCheck = Timer(timeInterval: 10, repeats: true) { [weak self] _ in
+            guard let self, !self.asleep, ProcessInfo.processInfo.systemUptime - self.lastActive > self.sleepAfter else { return }
+            self.sleep()
+        }
+        RunLoop.main.add(idleCheck, forMode: .common)
+    }
+
+    private func sleep() {
+        pendingRebuild?.cancel()
+        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+        configObserver = nil
+        engine.stop()
+        asleep = true
+        onSleep?()
+    }
+
+    /// Builds a fresh engine if asleep. Called on any sound, and on mouse movement or scrolling.
+    func wake() {
+        lastActive = ProcessInfo.processInfo.systemUptime
+        guard asleep else { return }
+        asleep = false
+        buildEngine()
     }
 
     /// Creates the engine and a pool of players (so fast typing overlaps instead of cutting off).
@@ -150,7 +184,11 @@ final class SoundEngine {
     /// Device switches arrive as a burst of events; rebuild once things settle.
     private func scheduleRebuild() {
         pendingRebuild?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.buildEngine() }
+        // While asleep there's nothing to rebuild; waking builds for whatever output is current.
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.asleep else { return }
+            self.buildEngine()
+        }
         pendingRebuild = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
     }
@@ -187,6 +225,7 @@ final class SoundEngine {
     }
 
     private func play(_ buffer: AVAudioPCMBuffer, volume: Float) {
+        wake()
         if !engine.isRunning { start() }
         guard engine.isRunning else { return }
         let p = players[nextPlayer]
@@ -363,6 +402,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var accessItem: NSMenuItem!
     private var monitorsInstalled = false
     private var trustTimer: Timer?
+    /// Listens for mouse activity only while the audio engine sleeps; removed on the first event.
+    /// (Mouse movement fires constantly, so it isn't watched while awake.)
+    private var wakeMonitor: Any?
 
     /// Keyboard sounds muted.
     private var muted: Bool {
@@ -383,6 +425,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        sound.onSleep = { [weak self] in self?.listenForWake() }
         sound.keyVolume = savedVolume("volume")
         sound.mouseVolume = savedVolume("mouseVolume")
         if sound.keyVolume == 0 { muted = true }        // level 0 is always muted
@@ -629,6 +672,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case .rightMouseDown: self.sound.play(.right)
             default: self.sound.play(.other)
             }
+        }
+    }
+
+    /// Wakes the audio engine on the first mouse move, scroll or click after it went to sleep,
+    /// so it's usually running again before the next key press.
+    private func listenForWake() {
+        // With keyboard and mouse both muted nothing will play; unmuting plays a click, which wakes it.
+        guard wakeMonitor == nil, !muted || mouseClicks else { return }
+        wakeMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.mouseMoved, .scrollWheel, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.sound.wake()
+            if let monitor = self.wakeMonitor { NSEvent.removeMonitor(monitor) }
+            self.wakeMonitor = nil
         }
     }
 

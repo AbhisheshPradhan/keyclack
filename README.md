@@ -55,6 +55,7 @@ osascript -e 'quit app "KeyClack"'   # quit
 
 ## Notes
 
+- **The audio engine sleeps after a minute without sound**, so an idle KeyClack uses no CPU and doesn't keep your Mac awake. Any key, click, mouse movement or scroll wakes it; the first click after a break can be a touch late.
 - **Bluetooth headphones add ~150–250 ms of delay.** That's Bluetooth itself, not the app; wired headphones and the Mac's speakers have no noticeable delay.
 - **Only key presses make a sound, not releases.** The separate release recordings clashed with the press sounds and caused static. The `*-up.mp3` files are still bundled, just not played.
 - **Cherry MX Blue has no release file** on purpose: it was mostly hiss. WOB Rainy 75 PRO and the mouse never had one.
