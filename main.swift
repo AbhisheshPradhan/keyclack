@@ -334,9 +334,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         set { defaults.set(newValue, forKey: "mouseClicks") }
     }
 
+    /// A saved slider position, kept within 0…1 so a bad value can't make clicks louder than full.
+    private func savedVolume(_ key: String) -> Float {
+        let value = defaults.object(forKey: key) as? Float ?? 0.6
+        return value.isFinite ? min(max(value, 0), 1) : 0.6
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        sound.keyVolume = defaults.object(forKey: "volume") as? Float ?? 0.6
-        sound.mouseVolume = defaults.object(forKey: "mouseVolume") as? Float ?? 0.6
+        sound.keyVolume = savedVolume("volume")
+        sound.mouseVolume = savedVolume("mouseVolume")
         let saved = defaults.string(forKey: "switch")
         sound.switchID = Switch.all.contains { $0.id == saved } ? saved! : Switch.defaultID
         buildMenu()
