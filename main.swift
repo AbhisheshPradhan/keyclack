@@ -23,7 +23,7 @@ enum KeyKind: CaseIterable {
     }
 }
 
-/// Mouse buttons, each with its own sound in `Resources/sounds/mouse/<file>.mp3`.
+/// Mouse buttons, each with its own press sound in `Resources/sounds/mouse/<file>-down.wav`.
 enum MouseButton: CaseIterable {
     case left, right, other
 
@@ -259,13 +259,13 @@ final class SoundEngine {
         }
     }
 
-    /// Reads `sounds/mouse/left|right|other.mp3`. A missing button falls back to the left click.
+    /// Reads `sounds/mouse/<button>-down.wav`, cut so it starts right at the click.
+    /// A missing button falls back to the left click.
     private func loadMouse() {
         guard let folder = Bundle.main.resourceURL?
             .appendingPathComponent("sounds/mouse", isDirectory: true) else { return }
         for button in MouseButton.allCases {
-            let url = folder.appendingPathComponent("\(button.file).mp3")
-            if let buf = loadFile(url) { mouseSounds[button] = buf }
+            if let buf = loadFile(folder.appendingPathComponent("\(button.file)-down.wav")) { mouseSounds[button] = buf }
         }
         normalize(Array(mouseSounds.values))
         for button in MouseButton.allCases where mouseSounds[button] == nil {
@@ -663,7 +663,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.handle(e)
             return e
         }
-        // Clicks in other apps (clicks inside KeyClack's own menu stay silent)
+        // Clicks in other apps (clicks inside KeyClack's own menu stay silent). Press only: the
+        // release sound (sounds/mouse/*-up.wav, kept but not played) collided with fast clicks.
         NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) {
             [weak self] e in
             guard let self, self.mouseClicks else { return }
