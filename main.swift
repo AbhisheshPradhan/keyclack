@@ -173,6 +173,7 @@ final class SoundEngine {
     }
 
     func play(_ kind: KeyKind, isDown: Bool) {
+        guard isDown else { return }   // key-up sounds clash with key-down; files kept, not played
         let set = isDown ? downSounds : upSounds
         guard let buffer = set[kind]?.randomElement() else { return }
         play(buffer, volume: keyVolume)
