@@ -451,7 +451,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let muteButton = NSButton(image: NSImage(), target: self, action: mute)
         muteButton.isBordered = false
         muteButton.imagePosition = .imageOnly
-        muteButton.toolTip = "Mute (⌃⌥⌘M mutes everything)"
         muteButton.frame = NSRect(x: rowInset, y: 4, width: 22, height: 20)
         view.addSubview(muteButton)
 
@@ -523,15 +522,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if mouseClicks { sound.play(.left) }   // a click to confirm sound is back
     }
 
-    /// ⌃⌥⌘M: silence everything, or bring everything back if it's all silent.
-    private func toggleAll() {
-        let silence = !muted || mouseClicks
-        muted = silence
-        mouseClicks = !silence
-        refreshMenu()
-        if !silence { sound.play(.normal, isDown: true) }
-    }
-
     @objc private func toggleLogin() {
         do {
             if SMAppService.mainApp.status == .enabled {
@@ -580,10 +570,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Keys typed in other apps
         NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] e in self?.handle(e) }
         // Keys typed while this app is focused (e.g. menu open)
-        // (the mute shortcut is swallowed here so it isn't also passed on while KeyClack is active)
         NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] e in
             self?.handle(e)
-            return self?.isMuteShortcut(e) == true ? nil : e
+            return e
         }
         // Clicks in other apps (clicks inside KeyClack's own menu stay silent)
         NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) {
@@ -597,17 +586,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// ⌃⌥⌘M
-    private func isMuteShortcut(_ e: NSEvent) -> Bool {
-        e.type == .keyDown && e.keyCode == 46
-            && e.modifierFlags.intersection([.shift, .control, .option, .command]) == [.control, .option, .command]
-    }
-
     private func handle(_ e: NSEvent) {
-        if isMuteShortcut(e) {
-            if !e.isARepeat { toggleAll() }
-            return
-        }
         guard !muted else { return }
         switch e.type {
         case .keyDown:
