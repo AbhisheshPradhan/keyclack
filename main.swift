@@ -138,8 +138,13 @@ final class SoundEngine {
         start()
     }
 
+    /// macOS 27 replaced connect() with the throwing connectNode(); keep connect() for older macOS.
     private func connect(_ a: AVAudioNode, to b: AVAudioNode) {
-        engine.connect(a, to: b, format: format)
+        if #available(macOS 27.0, *) {
+            try? engine.connectNode(a, to: b, format: format)
+        } else {
+            engine.connect(a, to: b, format: format)
+        }
     }
 
     /// Device switches arrive as a burst of events; rebuild once things settle.
@@ -157,9 +162,14 @@ final class SoundEngine {
         players.forEach { startPlayer($0) }
     }
 
+    /// macOS 27 replaced play() with the throwing playAudio(); keep play() for older macOS.
     private func startPlayer(_ p: AVAudioPlayerNode) {
         guard engine.isRunning else { return }   // playing on a stopped engine crashes
-        p.play()
+        if #available(macOS 27.0, *) {
+            try? p.playAudio()
+        } else {
+            p.play()
+        }
     }
 
     func play(_ kind: KeyKind, isDown: Bool) {
