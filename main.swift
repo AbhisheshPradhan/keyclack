@@ -531,17 +531,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: Keyboard listening
 
-    /// Global key monitoring needs Accessibility permission. Prompt once, then poll until granted.
+    /// Global key monitoring needs Accessibility permission. Prompt once, then keep watching it:
+    /// install the monitors when it's granted, and update the menu bar icon if it's granted or revoked later.
     private func ensureAccessibilityThenListen() {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        if AXIsProcessTrustedWithOptions(options) {
-            installMonitors()
-            return
-        }
-        trustTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] timer in
-            guard let self, AXIsProcessTrusted() else { return }
-            timer.invalidate()
-            self.installMonitors()
+        var wasTrusted = AXIsProcessTrustedWithOptions(options)
+        if wasTrusted { installMonitors() }
+        trustTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let trusted = AXIsProcessTrusted()
+            guard trusted != wasTrusted else { return }
+            wasTrusted = trusted
+            if trusted { self.installMonitors() }
             self.refreshMenu()
         }
     }
