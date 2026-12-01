@@ -478,13 +478,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sound.keyVolume = sender.floatValue
         defaults.set(sound.keyVolume, forKey: "volume")
         // Preview the new level once the knob is released, not on every drag step.
-        if NSApp.currentEvent?.type == .leftMouseUp { sound.play(.normal, isDown: true) }
+        if !muted, NSApp.currentEvent?.type == .leftMouseUp { sound.play(.normal, isDown: true) }
     }
 
     @objc private func mouseVolumeChanged(_ sender: NSSlider) {
         sound.mouseVolume = sender.floatValue
         defaults.set(sound.mouseVolume, forKey: "mouseVolume")
-        if NSApp.currentEvent?.type == .leftMouseUp { sound.play(.left) }
+        if mouseClicks, NSApp.currentEvent?.type == .leftMouseUp { sound.play(.left) }
     }
 
     @objc private func selectSwitch(_ sender: NSMenuItem) {
@@ -492,7 +492,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sound.switchID = id
         defaults.set(id, forKey: "switch")
         refreshMenu()
-        sound.play(.normal, isDown: true)   // preview the new switch
+        if !muted { sound.play(.normal, isDown: true) }   // preview the new switch
     }
 
     @objc private func toggleMute() {
